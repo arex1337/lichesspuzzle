@@ -1,7 +1,8 @@
 from typing import Any, Dict
 from zulip_bots.lib import BotHandler
 import requests
-import json
+import requests.adapters
+import urllib3.util.retry
 import configparser
 import re
 import zulip
@@ -9,13 +10,27 @@ import schedule, time
 import threading
 import datetime
 
-def get_content():
-     r = requests.get('https://lichess.org/training/daily', headers={'Accept': 'application/vnd.lichess.v5+json'})
-     r.raise_for_status()
-     o = r.json()
-     url = "https://lichess.org/training/" + str(o['puzzle']['realId'])
-     imgurl = "https://lichess1.org/training/export/gif/thumbnail/" + str(o['puzzle']['realId']) + ".gif"
-     return ("[Solve the daily puzzle](" + url + ")" + "[:](" + imgurl + ")")
+def make_session():
+    retry_strategy = urllib3.util.retry.Retry(
+        status_forcelist=[429, 500, 502, 503, 504],
+        backoff_factor=1,
+    )
+
+    adapter = requests.adapters.HTTPAdapter(max_retries=retry_strategy)
+
+    session = requests.Session()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+
+    return session
+
+def get_content(session=make_session()):
+    r = session.get('https://lichess.org/training/daily', headers={'Accept': 'application/vnd.lichess.v5+json'})
+    r.raise_for_status()
+    o = r.json()
+    url = "https://lichess.org/training/" + str(o['puzzle']['realId'])
+    imgurl = "https://lichess1.org/training/export/gif/thumbnail/" + str(o['puzzle']['realId']) + ".gif"
+    return ("[Solve the daily puzzle](" + url + ")" + "[:](" + imgurl + ")")
 
 def run_continuously(interval=1):
     cease_continuous_run = threading.Event()
