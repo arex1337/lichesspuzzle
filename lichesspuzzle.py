@@ -1,7 +1,8 @@
 from typing import Any, Dict
 from zulip_bots.lib import BotHandler
 import requests
-import json
+import requests.adapters
+import urllib3.util.retry
 import configparser
 import re
 import zulip
@@ -9,13 +10,27 @@ import schedule, time
 import threading
 import datetime
 
-def get_content():
-     r = requests.get('https://lichess.org/training/daily', headers={'Accept': 'application/vnd.lichess.v5+json'})
-     c = r.content
-     o = json.loads(c)
-     url = "https://lichess.org/training/" + str(o['puzzle']['realId'])
-     imgurl = "https://lichess1.org/training/export/gif/thumbnail/" + str(o['puzzle']['realId']) + ".gif"
-     return ("[Solve the daily puzzle](" + url + ")" + "[:](" + imgurl + ")")
+def make_session():
+    retry_strategy = urllib3.util.retry.Retry(
+        status_forcelist=[429, 500, 502, 503, 504],
+        backoff_factor=1,
+    )
+
+    adapter = requests.adapters.HTTPAdapter(max_retries=retry_strategy)
+
+    session = requests.Session()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+
+    return session
+
+def get_content(session=make_session()):
+    r = session.get('https://lichess.org/training/daily', headers={'Accept': 'application/vnd.lichess.v5+json'})
+    r.raise_for_status()
+    o = r.json()
+    url = "https://lichess.org/training/" + str(o['puzzle']['realId'])
+    imgurl = "https://lichess1.org/training/export/gif/thumbnail/" + str(o['puzzle']['realId']) + ".gif"
+    return ("[Solve the daily puzzle](" + url + ")" + "[:](" + imgurl + ")")
 
 def run_continuously(interval=1):
     cease_continuous_run = threading.Event()
@@ -60,9 +75,9 @@ class LichessPuzzleHandler:
         }
         result = self.client.send_message(request)
         if result["result"] == "error":
-            print ("ERROR: " + result["msg"])
-    
-    
+            print("ERROR: " + result["msg"])
+
+
     def initialize(self, bot_handler: BotHandler) -> None:
         self.bot_config_file = "lichesspuzzle.conf"
         self.zuliprc_config_file = "zuliprc"
@@ -93,13 +108,13 @@ This is the Lichess Daily Puzzle App. I will post the daily Lichess puzzle to a 
         except configparser.NoOptionError:
             return None
         return value
-    
+
     def set_config(self, key, value):
         self.configparser.set("lichesspuzzle", key, value)
         with open(self.bot_config_file, "w") as config:
             self.configparser.write(config)
         print("Set " + key + " to " + value)
-        
+
     def handle_message(self, message: Dict[str, Any], bot_handler: BotHandler) -> None:
         split = message["content"].split()
         if split[0] == "get" and split[1] in ["time", "stream", "topic"]:
@@ -117,9 +132,9 @@ This is the Lichess Daily Puzzle App. I will post the daily Lichess puzzle to a 
             self.set_config(split[1], value)
             bot_handler.send_reply(message, split[1] + " has been set to " + value)
         elif split[0] == "puzzle":
-            bot_handler.send_reply(message, get_content()) 
+            bot_handler.send_reply(message, get_content())
         else:
-            bot_handler.send_reply(message, self.usage()) 
+            bot_handler.send_reply(message, self.usage())
         return
 
 handler_class = LichessPuzzleHandler
